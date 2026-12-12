@@ -15,6 +15,7 @@ add_library(bminor_core
     src/lexer.cpp
     src/parser.cpp
     src/render.cpp
+    src/symbols.cpp
     src/token.cpp)
 target_include_directories(bminor_core PUBLIC src)
 

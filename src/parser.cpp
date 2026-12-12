@@ -82,14 +82,16 @@ private:
 
     DeclPtr functionDeclaration(const Token& name) {
         TypePtr returnType = type();
-        expect(TokenKind::LeftParen, "'(' after return type");
+        const auto parameterBegin =
+            expect(TokenKind::LeftParen, "'(' after return type").location.offset + 1;
         std::vector<Param> params;
         if (!check(TokenKind::RightParen)) {
             do {
                 params.push_back(parameter());
             } while (match(TokenKind::Comma));
         }
-        expect(TokenKind::RightParen, "')' after parameters");
+        const auto parameterEnd =
+            expect(TokenKind::RightParen, "')' after parameters").location.offset;
 
         std::unique_ptr<BlockStmt> body;
         if (match(TokenKind::Assign)) {
@@ -98,7 +100,8 @@ private:
             expect(TokenKind::Semicolon, "'=' or ';' after function signature");
         }
         return std::make_unique<FuncDecl>(name.location, name.lexeme, std::move(returnType),
-                                          std::move(params), std::move(body));
+                                          std::move(params), std::move(body), parameterBegin,
+                                          parameterEnd);
     }
 
     DeclPtr variableDeclaration(const Token& name) {
@@ -189,10 +192,11 @@ private:
                 }
             }
         }
+        const auto endOffset = peek().location.offset;
         if (!match(TokenKind::RightBrace)) {
             report(peek(), "expected '}' at end of block, got " + describe(peek()));
         }
-        return std::make_unique<BlockStmt>(location, std::move(statements));
+        return std::make_unique<BlockStmt>(location, std::move(statements), endOffset);
     }
 
     StmtPtr ifStatement() {
@@ -482,7 +486,8 @@ private:
     }
 
     void report(const Token& token, std::string message) {
-        diagnostics_.push_back({token.location, std::move(message)});
+        diagnostics_.push_back(
+            {token.location, std::move(message), Severity::Error, token.lexeme.size()});
     }
 
     std::vector<Token> tokens_;

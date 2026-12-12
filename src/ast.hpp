@@ -123,22 +123,27 @@ struct VarDecl final : Decl {
 
 struct FuncDecl final : Decl {
     FuncDecl(SourceLocation location, std::string name, TypePtr returnType,
-             std::vector<Param> params, std::unique_ptr<BlockStmt> body)
+             std::vector<Param> params, std::unique_ptr<BlockStmt> body, std::size_t parameterBegin,
+             std::size_t parameterEnd)
         : Decl(location, std::move(name)), returnType(std::move(returnType)),
-          params(std::move(params)), body(std::move(body)) {}
+          params(std::move(params)), body(std::move(body)), parameterBegin(parameterBegin),
+          parameterEnd(parameterEnd) {}
     void accept(Visitor& visitor) override;
 
     TypePtr returnType;
     std::vector<Param> params;
     std::unique_ptr<BlockStmt> body;
+    std::size_t parameterBegin;
+    std::size_t parameterEnd;
 };
 
 struct BlockStmt final : Stmt {
-    BlockStmt(SourceLocation location, std::vector<StmtPtr> statements)
-        : Stmt(location), statements(std::move(statements)) {}
+    BlockStmt(SourceLocation location, std::vector<StmtPtr> statements, std::size_t endOffset)
+        : Stmt(location), statements(std::move(statements)), endOffset(endOffset) {}
     void accept(Visitor& visitor) override;
 
     std::vector<StmtPtr> statements;
+    std::size_t endOffset;
 };
 
 struct DeclStmt final : Stmt {

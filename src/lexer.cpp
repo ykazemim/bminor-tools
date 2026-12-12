@@ -234,7 +234,7 @@ private:
     Token makeToken(TokenKind kind) const { return Token{kind, std::string(lexeme()), start_}; }
 
     Token invalid(std::string message) {
-        diagnostics_.push_back({start_, std::move(message)});
+        diagnostics_.push_back({start_, std::move(message), Severity::Error, lexeme().size()});
         return makeToken(TokenKind::Invalid);
     }
 
