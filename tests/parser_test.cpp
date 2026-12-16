@@ -204,8 +204,12 @@ TEST_F(ParserTest, IgnoresComments) {
 TEST_F(ParserTest, RecoversFromMissingExpression) {
     Program program = parseSource("x: integer = ;\ny: integer = 42;\n");
     EXPECT_EQ(messages(), Messages{"1:14 expected expression, got ';'"});
-    ASSERT_EQ(program.declarations.size(), 1u);
-    EXPECT_EQ(program.declarations[0]->name, "y");
+    ASSERT_EQ(program.declarations.size(), 2u);
+    const auto* recovered = dynamic_cast<const VarDecl*>(program.declarations[0].get());
+    ASSERT_NE(recovered, nullptr);
+    EXPECT_EQ(recovered->name, "x");
+    EXPECT_TRUE(recovered->hasInvalidInitializer);
+    EXPECT_EQ(program.declarations[1]->name, "y");
 }
 
 TEST_F(ParserTest, RecoversFromMissingParenthesis) {

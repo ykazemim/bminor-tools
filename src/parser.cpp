@@ -105,14 +105,19 @@ private:
     }
 
     DeclPtr variableDeclaration(const Token& name) {
-        TypePtr declaredType = type();
-        ExprPtr init;
+        auto variable = std::make_unique<VarDecl>(name.location, name.lexeme, type(), nullptr);
         if (match(TokenKind::Assign)) {
-            init = initializer();
+            try {
+                variable->initializer = initializer();
+            } catch (const ParseError&) {
+                if (!check(TokenKind::Semicolon)) {
+                    throw;
+                }
+                variable->hasInvalidInitializer = true;
+            }
         }
         expect(TokenKind::Semicolon, "';' after declaration");
-        return std::make_unique<VarDecl>(name.location, name.lexeme, std::move(declaredType),
-                                         std::move(init));
+        return variable;
     }
 
     Param parameter() {

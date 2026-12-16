@@ -202,12 +202,45 @@ TEST(Symbols, TracksShortCircuitPathsAndLoopExecutionOrder) {
     EXPECT_TRUE(analysis.messages(Severity::Error).empty());
 }
 
+TEST(Symbols, DoesNotCountUnreachableAssignmentsAsInitialization) {
+    const Analysis analysis(R"(main: function integer () = {
+    x: integer;
+    print x;
+    if (false) x = 1;
+    return 0;
+}
+)");
+    const Symbol* x = analysis.symbolAt("x:");
+    ASSERT_NE(x, nullptr);
+    EXPECT_FALSE(x->isInitialized);
+    EXPECT_EQ(x->references.size(), 2u);
+    EXPECT_EQ(analysis.messages(Severity::Warning),
+              (std::vector<std::string>{"'x' may be used before initialization"}));
+}
+
+TEST(Symbols, ResolvesReferencesAfterMalformedInitializer) {
+    const Analysis analysis(R"(main: function integer () = {
+    x: integer = ;
+    print x, missing;
+    return 0;
+}
+)");
+    const Symbol* x = analysis.symbolAt("x:");
+    EXPECT_EQ(
+        analysis.messages(Severity::Error),
+        (std::vector<std::string>{"expected expression, got ';'", "undefined symbol 'missing'"}));
+    EXPECT_TRUE(analysis.messages(Severity::Warning).empty());
+    ASSERT_NE(x, nullptr);
+    EXPECT_FALSE(x->isInitialized);
+    EXPECT_EQ(analysis.symbolAt("x, missing"), x);
+}
+
 TEST(Symbols, KeepsWorkingAfterLexerAndParserErrors) {
     const Analysis analysis(R"(main: function integer () = {
     @;
     broken: integer = ;
     keep: integer = 1;
-    print keep, missing;
+    print keep, broken, missing;
 )");
     ASSERT_EQ(analysis.diagnostics.size(), 5u);
     EXPECT_EQ(analysis.diagnostics.front().length, 1u);

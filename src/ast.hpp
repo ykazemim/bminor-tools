@@ -119,6 +119,7 @@ struct VarDecl final : Decl {
 
     TypePtr declaredType;
     ExprPtr initializer;
+    bool hasInvalidInitializer = false;
 };
 
 struct FuncDecl final : Decl {

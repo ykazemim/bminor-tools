@@ -132,7 +132,7 @@ public:
             } else if (const auto* variable = dynamic_cast<const VarDecl*>(declaration.get())) {
                 const auto id = declareVariable(variable->name, variable->declaredType,
                                                 variable->location, SymbolKind::Variable, true);
-                if (id) {
+                if (id && !variable->hasInvalidInitializer) {
                     table_.symbols_[*id].isInitialized = true;
                 }
             }
@@ -162,7 +162,10 @@ private:
         RecursiveVisitor::visit(node);
         const bool fixedArray = node.declaredType && node.declaredType->kind == Type::Kind::Array &&
                                 node.declaredType->size;
-        if (id && (node.initializer || fixedArray)) {
+        if (id && node.hasInvalidInitializer) {
+            // Suppress initialization warnings caused by the initializer's syntax error.
+            flow_.initialized.insert(*id);
+        } else if (id && (node.initializer || fixedArray)) {
             initialize(*id);
         }
     }
@@ -310,8 +313,10 @@ private:
     }
 
     void initialize(SymbolId id) {
-        flow_.initialized.insert(id);
-        table_.symbols_[id].isInitialized = true;
+        if (flow_.reachable) {
+            flow_.initialized.insert(id);
+            table_.symbols_[id].isInitialized = true;
+        }
     }
 
     std::optional<SymbolId> declareVariable(const std::string& name, const TypePtr& type,

@@ -136,7 +136,7 @@ Three errors are reported without throwing, because the parser knows exactly how
 Every error produces exactly one diagnostic. For the example from the project brief:
 
 ```
-1  x: integer = ;      error at 1:14: expected expression, got ';'   (skips to ';')
+1  x: integer = ;      error at 1:14: expected expression, got ';'   (keeps the declaration)
 2  y: integer = 42;    parsed normally
 5      if (y > 0 {     error at 5:15: expected ')' after condition, got '{'
 6          return y;   the block from '{' is still parsed, as a statement
