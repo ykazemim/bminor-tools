@@ -16,7 +16,8 @@ add_library(bminor_core
     src/parser.cpp
     src/render.cpp
     src/symbols.cpp
-    src/token.cpp)
+    src/token.cpp
+    src/typecheck.cpp)
 target_include_directories(bminor_core PUBLIC src)
 
 add_executable(bminor src/main.cpp)

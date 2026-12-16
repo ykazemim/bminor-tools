@@ -39,10 +39,6 @@ std::optional<Type::Kind> primitiveType(TokenKind kind) {
     }
 }
 
-bool isAssignable(const Expr& expr) {
-    return dynamic_cast<const Identifier*>(&expr) || dynamic_cast<const IndexExpr*>(&expr);
-}
-
 class Parser {
 public:
     Parser(const std::vector<Token>& tokens, std::vector<Diagnostic>& diagnostics)
@@ -131,12 +127,16 @@ private:
         if (match(TokenKind::KwArray)) {
             expect(TokenKind::LeftBracket, "'[' after 'array'");
             std::optional<std::int64_t> size;
+            bool hasInvalidSize = false;
             if (check(TokenKind::IntegerLiteral)) {
-                size = integerValue(advance());
+                const auto value = integerValue(advance());
+                size = value.value_or(0);
+                hasInvalidSize = !value;
             }
             expect(TokenKind::RightBracket, "']' after array size");
             TypePtr element = type();
-            return std::make_shared<const Type>(Type{Type::Kind::Array, std::move(element), size});
+            return std::make_shared<const Type>(
+                Type{Type::Kind::Array, std::move(element), size, hasInvalidSize});
         }
 
         const std::optional<Type::Kind> kind = primitiveType(peek().kind);
@@ -315,8 +315,10 @@ private:
         if (!match(TokenKind::Caret)) {
             return base;
         }
+        const auto location = previous().location;
         ExprPtr exponent = power();
-        return std::make_unique<BinaryExpr>(TokenKind::Caret, std::move(base), std::move(exponent));
+        return std::make_unique<BinaryExpr>(TokenKind::Caret, std::move(base), std::move(exponent),
+                                            location);
     }
 
     ExprPtr unary() {
@@ -343,7 +345,8 @@ private:
                 expect(TokenKind::RightParen, "')' after arguments");
                 expr = std::make_unique<CallExpr>(std::move(expr), std::move(arguments));
             } else if (match({TokenKind::PlusPlus, TokenKind::MinusMinus})) {
-                expr = std::make_unique<PostfixExpr>(previous().kind, std::move(expr));
+                const Token& op = previous();
+                expr = std::make_unique<PostfixExpr>(op.kind, std::move(expr), op.location);
             } else {
                 return expr;
             }
@@ -353,9 +356,12 @@ private:
     ExprPtr primary() {
         const Token& token = peek();
         switch (token.kind) {
-        case TokenKind::IntegerLiteral:
+        case TokenKind::IntegerLiteral: {
             advance();
-            return std::make_unique<IntegerLiteral>(token.location, integerValue(token));
+            const auto value = integerValue(token);
+            return std::make_unique<IntegerLiteral>(token.location, value.value_or(0),
+                                                    value.has_value());
+        }
         case TokenKind::CharLiteral:
             advance();
             return std::make_unique<CharLiteral>(token.location, unescape(unquote(token)).front());
@@ -384,19 +390,21 @@ private:
     ExprPtr leftAssociative(Operand operand, std::initializer_list<TokenKind> operators) {
         ExprPtr left = (this->*operand)();
         while (match(operators)) {
-            const TokenKind op = previous().kind;
+            const Token& op = previous();
             ExprPtr right = (this->*operand)();
-            left = std::make_unique<BinaryExpr>(op, std::move(left), std::move(right));
+            left = std::make_unique<BinaryExpr>(op.kind, std::move(left), std::move(right),
+                                                op.location);
         }
         return left;
     }
 
-    std::int64_t integerValue(const Token& token) {
+    std::optional<std::int64_t> integerValue(const Token& token) {
         std::int64_t value = 0;
         const char* first = token.lexeme.data();
         const auto result = std::from_chars(first, first + token.lexeme.size(), value);
         if (result.ec != std::errc()) {
             report(token, "integer literal " + token.lexeme + " is out of range");
+            return std::nullopt;
         }
         return value;
     }

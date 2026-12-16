@@ -29,6 +29,9 @@ struct Symbol {
     std::optional<FunctionSignature> signature;
     bool isInitialized = false;
     bool isUsed = false;
+    TypePtr checkedType = nullptr;
+
+    const TypePtr& effectiveType() const { return checkedType ? checkedType : type; }
 };
 
 struct Scope {
@@ -51,6 +54,7 @@ public:
 
 private:
     friend class NameResolver;
+    friend class TypeChecker;
 
     SymbolTable() = default;
 

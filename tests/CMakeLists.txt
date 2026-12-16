@@ -9,7 +9,8 @@ add_executable(bminor_tests
     highlighter_test.cpp
     lexer_test.cpp
     parser_test.cpp
-    symbols_test.cpp)
+    symbols_test.cpp
+    typecheck_test.cpp)
 target_link_libraries(bminor_tests PRIVATE bminor_core GTest::gtest_main)
 target_compile_definitions(bminor_tests PRIVATE BMINOR_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples")
 
