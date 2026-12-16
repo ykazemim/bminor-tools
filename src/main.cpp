@@ -4,7 +4,9 @@
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "render.hpp"
+#include "symbols.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
@@ -23,9 +25,11 @@ commands:
   tokens       print the token stream
   ast          print the abstract syntax tree
   highlight    print the source with syntax highlighting
+  check        resolve names and report diagnostics
 
 options:
   --html       emit a standalone HTML page instead of ANSI colors (highlight only)
+  --json       write structured diagnostics to standard output (check only)
   -o <file>    write the output to <file> instead of standard output
   -h, --help   show this help
 )";
@@ -38,6 +42,7 @@ struct Options {
     std::string input;
     std::string output;
     bool html = false;
+    bool json = false;
 };
 
 std::optional<Options> parseArguments(const std::vector<std::string_view>& args) {
@@ -46,7 +51,8 @@ std::optional<Options> parseArguments(const std::vector<std::string_view>& args)
     }
     Options options;
     options.command = args.front();
-    if (options.command != "tokens" && options.command != "ast" && options.command != "highlight") {
+    if (options.command != "tokens" && options.command != "ast" && options.command != "highlight" &&
+        options.command != "check") {
         std::cerr << "bminor: unknown command '" << options.command << "'\n";
         return std::nullopt;
     }
@@ -55,6 +61,8 @@ std::optional<Options> parseArguments(const std::vector<std::string_view>& args)
         const std::string_view arg = args[i];
         if (arg == "--html" && options.command == "highlight") {
             options.html = true;
+        } else if (arg == "--json" && options.command == "check") {
+            options.json = true;
         } else if (arg == "-o" && i + 1 < args.size()) {
             options.output = args[++i];
         } else if (!arg.empty() && arg.front() == '-') {
@@ -114,6 +122,10 @@ std::string run(const Options& options, const bminor::SourceFile& source,
         bminor::printAst(out, program);
         return out.str();
     }
+    if (options.command == "check") {
+        bminor::resolveNames(program, diagnostics);
+        return {};
+    }
 
     const auto spans = bminor::highlight(tokens, program, diagnostics);
     return options.html ? bminor::renderHtml(source.text, spans, source.name)
@@ -143,16 +155,27 @@ int main(int argc, char* argv[]) {
 
     const bminor::SourceFile source{options->input, std::move(*text)};
     std::vector<bminor::Diagnostic> diagnostics;
-    const std::string output = run(*options, source, diagnostics);
+    std::string output = run(*options, source, diagnostics);
+    bminor::sortByLocation(diagnostics);
+    if (options->json) {
+        std::ostringstream json;
+        bminor::writeDiagnosticsJson(json, diagnostics);
+        output = json.str();
+    }
 
     if (!writeOutput(options->output, output)) {
         std::cerr << "bminor: cannot write '" << options->output << "'\n";
         return exitUsageError;
     }
 
-    bminor::sortByLocation(diagnostics);
-    for (const bminor::Diagnostic& diagnostic : diagnostics) {
-        std::cerr << diagnostic << '\n';
+    if (!options->json) {
+        for (const bminor::Diagnostic& diagnostic : diagnostics) {
+            std::cerr << diagnostic << '\n';
+        }
     }
-    return diagnostics.empty() ? EXIT_SUCCESS : exitSourceErrors;
+    const bool hasErrors = std::any_of(diagnostics.begin(), diagnostics.end(),
+                                       [](const bminor::Diagnostic& diagnostic) {
+                                           return diagnostic.severity == bminor::Severity::Error;
+                                       });
+    return hasErrors ? exitSourceErrors : EXIT_SUCCESS;
 }

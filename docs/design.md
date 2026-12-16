@@ -136,7 +136,7 @@ Three errors are reported without throwing, because the parser knows exactly how
 Every error produces exactly one diagnostic. For the example from the project brief:
 
 ```
-1  x: integer = ;      error at 1:14: expected expression, got ';'   (skips to ';')
+1  x: integer = ;      error at 1:14: expected expression, got ';'   (keeps the declaration)
 2  y: integer = 42;    parsed normally
 5      if (y > 0 {     error at 5:15: expected ')' after condition, got '{'
 6          return y;   the block from '{' is still parsed, as a statement
@@ -168,7 +168,13 @@ The output is a list of `HighlightSpan { offset, length, highlight }` in source 
 
 All text outside spans is copied unchanged, including whitespace, so the output reproduces the source exactly. A test strips the escape codes and compares the result with the input. Multi-line tokens such as block comments are reset before each newline and reopened after it, which keeps colors correct in pagers like `less -R`. The HTML page is a single file with an embedded stylesheet and no JavaScript, and it escapes `& < > "`.
 
-In phase 2 the second step can use the symbol table instead of call sites, for example to color a function name passed as a value.
+## Name resolution
+
+`resolveNames(program, diagnostics)` in [symbols.hpp](../src/symbols.hpp) builds the symbol table from the parsed AST. It first collects global declarations and checks compatible function prototypes and definitions. It then walks initializers and function bodies, accepting references only after the first declaration of a name. A prototype makes a function visible before its body. Parameters share a scope with the outermost function block, and nested blocks create child scopes.
+
+The result stores each declaration, its enclosing scope, its declared type, and its references in source order. Functions also keep their return and parameter types and the location of their definition when available. Later passes can use `symbolAt(offset)` to retrieve a binding or a declaration, `lookup(name, offset)` to resolve a name at a cursor position, and `visibleSymbols(offset)` to get the names available there. Offsets are zero-based byte offsets. Source locations borrow the file name from the input `SourceFile`, which must outlive the result.
+
+The resolver distinguishes reads from direct assignments and uses definite initialization for local reads. It joins the paths of conditionals and short-circuit operators, excludes paths that return, and accounts for loops that can execute zero times. Globals, parameters, and fixed-size arrays start initialized. The analysis tracks variables as a whole and uses the declared type and control flow available in the AST. Expression type checking and completion ranking can use the same symbol table.
 
 ## Command-line interface
 
@@ -176,9 +182,10 @@ In phase 2 the second step can use the symbol table instead of call sites, for e
 bminor tokens <file>                     token stream, one token per line with its location
 bminor ast <file>                        indented AST dump
 bminor highlight [--html] [-o out] <file> highlighted source
+bminor check [--json] [-o out] <file>     name resolution and diagnostics
 ```
 
-Diagnostics go to standard error in `file:line:col: error: message` form, sorted by position, and output always goes to standard output or the `-o` file. The exit code is 0 when there were no diagnostics, 1 when the source had errors, and 2 for usage or I/O errors. This lets scripts tell apart "the program is wrong" and "the tool was called wrong".
+Diagnostics are sorted by source position. The default output is `file:line:column: severity: message` on standard error. `check --json` emits a JSON array to standard output or the `-o` file, with severity, message, file, one-based line and column, and the span length in bytes. The exit code is 0 when there were no errors, 1 when the source had errors, and 2 for usage or I/O errors.
 
 ## Testing
 
@@ -186,6 +193,7 @@ The test suite uses GoogleTest and runs through CTest:
 
 - **Lexer:** every token category, longest match, keyword priority, locations (including UTF-8 columns), escapes, and every lexical error.
 - **Parser:** expected AST dumps for declarations, statements, precedence, associativity, postfix chains and the dangling `else`. It also covers error recovery for each kind of syntax error and a stress test with random token soup.
+- **Name resolution:** nested scopes, cursor visibility, prototypes, duplicate declarations, initialization across control flow and recovery from earlier errors.
 - **Highlighter and renderers:** AST-based function detection, every category, error marking, exact ANSI reproduction and valid HTML.
 - **Examples:** every program in `examples/` must produce no diagnostics, and every program in `examples/errors/` must produce some without crashing.
 - **CLI:** each command runs on the example programs.
