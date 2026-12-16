@@ -17,4 +17,7 @@ include(GoogleTest)
 gtest_discover_tests(bminor_tests)
 
 add_test(NAME cli-ast COMMAND bminor ast ${PROJECT_SOURCE_DIR}/examples/factorial.bminor)
+add_test(NAME cli-check COMMAND bminor check ${PROJECT_SOURCE_DIR}/examples/showcase.bminor)
+add_test(NAME cli-check-json COMMAND bminor check --json ${PROJECT_SOURCE_DIR}/examples/factorial.bminor)
+set_tests_properties(cli-check-json PROPERTIES PASS_REGULAR_EXPRESSION "\\[\\]")
 add_test(NAME cli-html COMMAND bminor highlight --html ${PROJECT_SOURCE_DIR}/examples/showcase.bminor)
