@@ -13,6 +13,7 @@ add_library(bminor_core
     src/diagnostic.cpp
     src/highlighter.cpp
     src/intellisense.cpp
+    src/json.cpp
     src/lexer.cpp
     src/parser.cpp
     src/render.cpp

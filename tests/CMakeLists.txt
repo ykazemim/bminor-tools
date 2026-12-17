@@ -23,3 +23,8 @@ add_test(NAME cli-check COMMAND bminor check ${PROJECT_SOURCE_DIR}/examples/show
 add_test(NAME cli-check-json COMMAND bminor check --json ${PROJECT_SOURCE_DIR}/examples/factorial.bminor)
 set_tests_properties(cli-check-json PROPERTIES PASS_REGULAR_EXPRESSION "\\[\\]")
 add_test(NAME cli-html COMMAND bminor highlight --html ${PROJECT_SOURCE_DIR}/examples/showcase.bminor)
+add_test(NAME cli-phase2
+    COMMAND ${CMAKE_COMMAND}
+        -DBMINOR=$<TARGET_FILE:bminor>
+        -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/phase2_cli.cmake)
