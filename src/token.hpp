@@ -68,6 +68,8 @@ struct Token {
     TokenKind kind;
     std::string lexeme;
     SourceLocation location;
+    enum class LiteralError { None, Malformed, Unterminated };
+    LiteralError literalError = LiteralError::None;
 };
 
 bool isKeyword(TokenKind kind);

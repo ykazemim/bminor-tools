@@ -12,11 +12,14 @@ add_library(bminor_core
     src/ast_printer.cpp
     src/diagnostic.cpp
     src/highlighter.cpp
+    src/intellisense.cpp
+    src/json.cpp
     src/lexer.cpp
     src/parser.cpp
     src/render.cpp
     src/symbols.cpp
-    src/token.cpp)
+    src/token.cpp
+    src/typecheck.cpp)
 target_include_directories(bminor_core PUBLIC src)
 
 add_executable(bminor src/main.cpp)

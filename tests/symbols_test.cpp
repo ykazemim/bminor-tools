@@ -242,7 +242,11 @@ TEST(Symbols, KeepsWorkingAfterLexerAndParserErrors) {
     keep: integer = 1;
     print keep, broken, missing;
 )");
-    ASSERT_EQ(analysis.diagnostics.size(), 5u);
+    ASSERT_EQ(analysis.diagnostics.size(), 4u);
+    EXPECT_EQ(analysis.messages(Severity::Error),
+              (std::vector<std::string>{"unexpected character '@'", "expected expression, got ';'",
+                                        "undefined symbol 'missing'",
+                                        "expected '}' at end of block, got end of file"}));
     EXPECT_EQ(analysis.diagnostics.front().length, 1u);
     EXPECT_EQ(analysis.diagnostics.back().length, 0u);
     const auto eof = analysis.source.text.size();

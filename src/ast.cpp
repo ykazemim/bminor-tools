@@ -16,12 +16,34 @@ std::string toString(const Type& type) {
         return "void";
     case Type::Kind::Auto:
         return "auto";
+    case Type::Kind::Function:
+        return "function";
+    case Type::Kind::Error:
+        return "<unknown>";
     case Type::Kind::Array: {
         const std::string size = type.size ? std::to_string(*type.size) : "";
         return "array [" + size + "] " + (type.element ? toString(*type.element) : "?");
     }
     }
     return "?";
+}
+
+bool Type::hasInvalidArraySize() const {
+    return hasInvalidSize || (element && element->hasInvalidArraySize());
+}
+
+bool sameType(const TypePtr& first, const TypePtr& second, bool ignoreInvalidArraySize) {
+    if (!first || !second) {
+        return first == second;
+    }
+    const bool unknownSize =
+        ignoreInvalidArraySize && (first->hasInvalidSize || second->hasInvalidSize);
+    return first->kind == second->kind && (unknownSize || first->size == second->size) &&
+           sameType(first->element, second->element, ignoreInvalidArraySize);
+}
+
+bool isAssignable(const Expr& expr) {
+    return dynamic_cast<const Identifier*>(&expr) || dynamic_cast<const IndexExpr*>(&expr);
 }
 
 void VarDecl::accept(Visitor& visitor) { visitor.visit(*this); }
@@ -40,6 +62,7 @@ void IntegerLiteral::accept(Visitor& visitor) { visitor.visit(*this); }
 void BooleanLiteral::accept(Visitor& visitor) { visitor.visit(*this); }
 void CharLiteral::accept(Visitor& visitor) { visitor.visit(*this); }
 void StringLiteral::accept(Visitor& visitor) { visitor.visit(*this); }
+void InvalidExpr::accept(Visitor& visitor) { visitor.visit(*this); }
 void Identifier::accept(Visitor& visitor) { visitor.visit(*this); }
 void UnaryExpr::accept(Visitor& visitor) { visitor.visit(*this); }
 void PostfixExpr::accept(Visitor& visitor) { visitor.visit(*this); }

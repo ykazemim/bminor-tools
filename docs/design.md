@@ -10,10 +10,18 @@ flowchart LR
     B -- tokens --> C[Parser]
     C -- AST --> D[Highlighter]
     B -- tokens --> D
+    C -- AST --> H[Name resolver]
+    H -- symbol table --> I[Type checker]
+    C -- AST --> I
+    I -- typed symbols --> J[Completion and hover]
+    B -- tokens --> J
+    H -. diagnostics .-> K[(Check output)]
+    I -. diagnostics .-> K
     D -- spans --> E[ANSI renderer]
     D -- spans --> F[HTML renderer]
     B -. diagnostics .-> G[(Diagnostics)]
     C -. diagnostics .-> G
+    G -. diagnostics .-> K
     G -. error spans .-> D
 ```
 
@@ -22,6 +30,9 @@ Each stage is a free function that takes the previous stage's output and appends
 ```cpp
 std::vector<Token> tokenize(const SourceFile& source, std::vector<Diagnostic>& diagnostics);
 Program parse(const std::vector<Token>& tokens, std::vector<Diagnostic>& diagnostics);
+SymbolTable resolveNames(Program& program, std::vector<Diagnostic>& diagnostics);
+void checkTypes(Program& program, SymbolTable& symbols, std::vector<Diagnostic>& diagnostics,
+                const std::vector<Token>& tokens);
 std::vector<HighlightSpan> highlight(const std::vector<Token>& tokens, Program& program,
                                      const std::vector<Diagnostic>& diagnostics);
 std::string renderAnsi(std::string_view source, const std::vector<HighlightSpan>& spans);
@@ -29,18 +40,21 @@ std::string renderHtml(std::string_view source, const std::vector<HighlightSpan>
                        std::string_view title);
 ```
 
-The `Lexer` and `Parser` classes that do the work are private to their `.cpp` files. A stage depends only on the data types of the stage before it, so each one can be tested on its own, and phase 2 can add a semantic analyzer between the parser and the highlighter without changing either.
+The `Lexer` and `Parser` classes are private to their `.cpp` files. Each pass can be tested on its own. `check`, `complete` and `hover` run the semantic passes after parsing. The `tokens`, `ast` and `highlight` commands use the Phase 1 pipeline.
 
 ## Modules
 
 | File | Responsibility |
 |---|---|
 | `source.hpp` | `SourceFile` (name and text) and `SourceLocation` (file, line, column, offset) |
-| `diagnostic.hpp/.cpp` | `Diagnostic` and its `file:line:col: error: message` format |
+| `diagnostic.hpp/.cpp` | Structured diagnostics with text and JSON output |
 | `token.hpp/.cpp` | `TokenKind`, `Token`, token categories and the token-stream format |
 | `lexer.hpp/.cpp` | Hand-written DFA scanner and escape decoding |
 | `ast.hpp/.cpp` | AST node hierarchy, `Visitor` and `RecursiveVisitor` |
 | `parser.hpp/.cpp` | Recursive-descent parser with panic-mode recovery |
+| `symbols.hpp/.cpp` | Scope tree, symbol table and name resolution |
+| `typecheck.hpp/.cpp` | Expression type annotations and semantic checks |
+| `intellisense.hpp/.cpp` | Cursor mapping, completion and hover |
 | `ast_printer.hpp/.cpp` | Indented tree dump used by `bminor ast` and the tests |
 | `highlighter.hpp/.cpp` | Maps tokens and AST information to highlight categories |
 | `render.hpp/.cpp` | ANSI and HTML output |
@@ -87,7 +101,7 @@ Node { location, type }
 
 - **Ownership.** Children are owned through `std::unique_ptr`, so the tree is freed automatically and cannot be shared by accident. Optional children, such as a missing `else` or a function prototype's body, are null pointers.
 - **Locations.** Every node stores the location of its first token. Nodes that start with a child (`BinaryExpr`, `CallExpr`, `AssignExpr`, ...) take the location from that child in their constructor, which keeps the rule consistent without the parser having to pass it around.
-- **Type annotations.** `Node::type` is the annotation field the semantic analyzer fills in phase 2. It is null after parsing.
+- **Type annotations.** `Node::type` is null after parsing. The type checker stores each expression's type there, including an error type for an invalid expression.
 - **Declared types.** Types written in the source (`array [5] integer`) are a small value type, `Type`, shared through `std::shared_ptr<const Type>`. Phase 2 can point annotations at the same immutable objects instead of copying them.
 - **Operators.** Operators are stored as `TokenKind` rather than as strings, so later phases can switch on them.
 - **Parentheses.** They only group, so there is no node for them. `(a + b) * c` is simply a `BinaryExpr` whose left child is the `+` node.
@@ -102,7 +116,9 @@ Visitors take nodes by non-const reference because the phase-2 analyzer writes `
 
 The parser is recursive descent with one method per grammar rule. [grammar.md](grammar.md) shows that the grammar is LL(1) apart from one two-token lookahead. All binary operator levels share `leftAssociative`, which takes the next-higher level as a member-function pointer. That keeps one small function per precedence level without repeating the same loop five times.
 
-Comments and `INVALID` tokens are removed before parsing. Comments carry no syntax. Invalid tokens were already reported by the lexer, and parsing around them avoids a second, misleading error for the same character.
+The parser skips comments and stray `INVALID` tokens. When stray characters occupy the place of an operand before a delimiter or an operator that follows an operand, the parser keeps an invalid expression and continues parsing. Malformed character and string literals also become invalid expressions. This preserves declarations and lets semantic analysis report independent errors. The original lexical diagnostic covers the invalid operand.
+
+A single `&` or `|` between operands keeps the precedence of `&&` or `||` for recovery. A stray invalid character between two operands on the same line is also recovered as an invalid operator. The type checker visits the operands and propagates the invalid expression without applying an operator type rule.
 
 ## Error handling
 
@@ -125,15 +141,18 @@ When the parser meets a token that cannot continue the current rule, it reports 
    If no token was consumed at all, one is skipped, so the loop always makes progress.
 2. **The declaration loop in `parseProgram()`.** `synchronizeDeclaration()` skips to the next `IDENT ':'` at brace depth zero. Counting braces means that when a function header is broken, its whole body is skipped, instead of its local declarations being mistaken for global ones.
 
-Exceptions keep the parsing functions free of error-propagation code. Each function can assume that a call either succeeded or left the method entirely. A `ParseError` is only thrown for syntax errors, a few times per file at most, so the cost does not matter.
+Exceptions unwind syntax errors that need a synchronization point. When the parser can identify a boundary directly, it keeps the completed part of the tree.
 
-Three errors are reported without throwing, because the parser knows exactly how to continue:
+The parser handles several errors without throwing:
 
 - `invalid assignment target`, for example `1 = x`. The expression is complete, so the parser keeps it.
 - A block that reaches end of file without `}`. The function is kept with the statements parsed so far.
 - An integer literal that does not fit in 64 bits. The value becomes 0.
+- A missing `)` at the end of the parameter list. The parser keeps the parameters when the next token marks the body or ends a prototype.
+- A missing `=` immediately before a function body. The parser keeps the body for semantic analysis and IntelliSense.
+- A missing semicolon after a complete declaration or statement at a recognizable boundary. The parser keeps the preceding declaration or statement for semantic analysis and IntelliSense.
 
-Every error produces exactly one diagnostic. For the example from the project brief:
+For the example from the project brief:
 
 ```
 1  x: integer = ;      error at 1:14: expected expression, got ';'   (keeps the declaration)
@@ -174,7 +193,23 @@ All text outside spans is copied unchanged, including whitespace, so the output 
 
 The result stores each declaration, its enclosing scope, its declared type, and its references in source order. Functions also keep their return and parameter types and the location of their definition when available. Later passes can use `symbolAt(offset)` to retrieve a binding or a declaration, `lookup(name, offset)` to resolve a name at a cursor position, and `visibleSymbols(offset)` to get the names available there. Offsets are zero-based byte offsets. Source locations borrow the file name from the input `SourceFile`, which must outlive the result.
 
-The resolver distinguishes reads from direct assignments and uses definite initialization for local reads. It joins the paths of conditionals and short-circuit operators, excludes paths that return, and accounts for loops that can execute zero times. Globals, parameters, and fixed-size arrays start initialized. The analysis tracks variables as a whole and uses the declared type and control flow available in the AST. Expression type checking and completion ranking can use the same symbol table.
+The resolver distinguishes reads from direct assignments and uses definite initialization for local reads. It joins the paths of conditionals and short-circuit operators, excludes paths that return, and accounts for loops that can execute zero times. Globals, parameters, and fixed-size arrays start initialized. The analysis tracks variables as a whole and uses the declared type and control flow available in the AST.
+
+## Type checking
+
+`checkTypes` walks the recovered AST in declaration order and looks up the binding of each identifier in the symbol table. A declaration written with `auto` takes the type of its initializer. The AST retains the written type, and the symbol table exposes the effective type for queries.
+
+Arithmetic and ordering require integer operands. Logical operators and control conditions require booleans. Equality requires matching scalar types. Function calls check arity and argument types, and return statements check the enclosing function's return type. Array subscripts must be integers, and an unsized array parameter accepts a sized array with the same element type.
+
+Each failed expression carries an error type. Enclosing expressions propagate it when a check depends on the failed operand, so independent errors can still be reported. Return checking applies to explicit statements. Array indexing checks the index type. A global initializer must be constant. Literals, operations on constant operands, and arrays of constant elements are accepted.
+
+The operator rules follow [§7.3](https://dthain.github.io/books/compiler/chapter7.pdf), with declarations and arrays described in [Appendix B](https://dthain.github.io/books/compiler/chapterB.pdf).
+
+## IntelliSense
+
+Completion uses the scope at the cursor and includes only names declared by that position. After filtering by the typed prefix, it ranks matches for the expected call parameter type first. Other ties retain scope order, innermost first, with names in alphabetical order within a scope. Declaration type positions offer type keywords.
+
+The token stream retains context when syntax recovery drops a partial expression. Completion uses the surrounding delimiters to recognise an unfinished argument list and counts commas at that list's nesting level. Hover uses the resolver's occurrence map so a shadowed name points to the declaration that actually supplies its binding.
 
 ## Command-line interface
 
@@ -182,10 +217,14 @@ The resolver distinguishes reads from direct assignments and uses definite initi
 bminor tokens <file>                     token stream, one token per line with its location
 bminor ast <file>                        indented AST dump
 bminor highlight [--html] [-o out] <file> highlighted source
-bminor check [--json] [-o out] <file>     name resolution and diagnostics
+bminor check [--json] [-o out] <file>     lexical, syntax and semantic diagnostics
+bminor complete --line N --column N [-o out] <file>
+bminor hover --line N --column N [-o out] <file>
 ```
 
-Diagnostics are sorted by source position. The default output is `file:line:column: severity: message` on standard error. `check --json` emits a JSON array to standard output or the `-o` file, with severity, message, file, one-based line and column, and the span length in bytes. The exit code is 0 when there were no errors, 1 when the source had errors, and 2 for usage or I/O errors.
+Diagnostics are sorted by source position. The default output is `file:line:column: severity: message` on standard error. `check --json` emits a JSON array to standard output or the `-o` file, with severity, message, file, one-based line and column, and the span length in bytes. Type errors on an entire expression use its full span. Errors specific to an operator point at that operator. The exit code is 0 when there were no errors, 1 when the source had errors, and 2 for usage or I/O errors.
+
+Cursor commands emit JSON and return 0 for valid positions, even if the file has diagnostics. An invalid position returns 2. Read completion and hover coordinates as character columns and internal offsets as byte offsets.
 
 ## Testing
 
@@ -194,6 +233,8 @@ The test suite uses GoogleTest and runs through CTest:
 - **Lexer:** every token category, longest match, keyword priority, locations (including UTF-8 columns), escapes, and every lexical error.
 - **Parser:** expected AST dumps for declarations, statements, precedence, associativity, postfix chains and the dangling `else`. It also covers error recovery for each kind of syntax error and a stress test with random token soup.
 - **Name resolution:** nested scopes, cursor visibility, prototypes, duplicate declarations, initialization across control flow and recovery from earlier errors.
+- **Type checking:** expression annotations, strict type rules, function signatures, arrays and error propagation.
+- **IntelliSense:** incomplete input, scoped and typed completion, hover bindings and source coordinates.
 - **Highlighter and renderers:** AST-based function detection, every category, error marking, exact ANSI reproduction and valid HTML.
 - **Examples:** every program in `examples/` must produce no diagnostics, and every program in `examples/errors/` must produce some without crashing.
 - **CLI:** each command runs on the example programs.

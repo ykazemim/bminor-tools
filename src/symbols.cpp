@@ -12,14 +12,6 @@ bool isDeclaredAt(const Symbol& symbol, std::size_t offset) {
     return symbol.declarations.front().offset + symbol.name.size() <= offset;
 }
 
-bool sameType(const TypePtr& first, const TypePtr& second) {
-    if (!first || !second) {
-        return first == second;
-    }
-    return first->kind == second->kind && first->size == second->size &&
-           sameType(first->element, second->element);
-}
-
 FunctionSignature signatureOf(const FuncDecl& function) {
     FunctionSignature signature{function.returnType, {}};
     for (const Param& parameter : function.params) {
@@ -29,9 +21,19 @@ FunctionSignature signatureOf(const FuncDecl& function) {
 }
 
 bool signaturesMatch(const FunctionSignature& first, const FunctionSignature& second) {
-    return sameType(first.returnType, second.returnType) &&
+    const auto matches = [](const TypePtr& left, const TypePtr& right) {
+        constexpr bool ignoreInvalidArraySize = true;
+        return sameType(left, right, ignoreInvalidArraySize);
+    };
+    return matches(first.returnType, second.returnType) &&
            std::equal(first.parameterTypes.begin(), first.parameterTypes.end(),
-                      second.parameterTypes.begin(), second.parameterTypes.end(), sameType);
+                      second.parameterTypes.begin(), second.parameterTypes.end(), matches);
+}
+
+bool hasInvalidArraySize(const FunctionSignature& signature) {
+    return signature.returnType->hasInvalidArraySize() ||
+           std::any_of(signature.parameterTypes.begin(), signature.parameterTypes.end(),
+                       [](const TypePtr& type) { return type->hasInvalidArraySize(); });
 }
 
 struct Flow {
@@ -362,6 +364,10 @@ private:
             report(node.location, node.name,
                    "duplicate definition of function '" + node.name + "'");
         } else {
+            if (hasInvalidArraySize(*symbol.signature) && !hasInvalidArraySize(signature)) {
+                symbol.type = signature.returnType;
+                symbol.signature = std::move(signature);
+            }
             symbol.declarations.push_back(node.location);
             table_.occurrences_.emplace(node.location.offset, existing->second);
             if (definition) {

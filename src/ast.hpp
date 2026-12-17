@@ -13,16 +13,20 @@
 namespace bminor {
 
 struct Type {
-    enum class Kind { Integer, Boolean, Char, String, Void, Auto, Array };
+    enum class Kind { Integer, Boolean, Char, String, Void, Auto, Array, Function, Error };
 
     Kind kind;
     std::shared_ptr<const Type> element;
     std::optional<std::int64_t> size;
+    bool hasInvalidSize = false;
+
+    bool hasInvalidArraySize() const;
 };
 
 using TypePtr = std::shared_ptr<const Type>;
 
 std::string toString(const Type& type);
+bool sameType(const TypePtr& first, const TypePtr& second, bool ignoreInvalidArraySize = false);
 
 struct VarDecl;
 struct FuncDecl;
@@ -38,6 +42,7 @@ struct IntegerLiteral;
 struct BooleanLiteral;
 struct CharLiteral;
 struct StringLiteral;
+struct InvalidExpr;
 struct Identifier;
 struct UnaryExpr;
 struct PostfixExpr;
@@ -67,6 +72,7 @@ public:
     virtual void visit(BooleanLiteral& node) = 0;
     virtual void visit(CharLiteral& node) = 0;
     virtual void visit(StringLiteral& node) = 0;
+    virtual void visit(InvalidExpr& node) = 0;
     virtual void visit(Identifier& node) = 0;
     virtual void visit(UnaryExpr& node) = 0;
     virtual void visit(PostfixExpr& node) = 0;
@@ -88,8 +94,14 @@ struct Node {
 };
 
 struct Expr : Node {
-    using Node::Node;
+    explicit Expr(SourceLocation location)
+        : Node(location), rangeStart(location), endOffset(location.offset) {}
+
+    SourceLocation rangeStart;
+    std::size_t endOffset;
 };
+
+bool isAssignable(const Expr& expr);
 
 struct Stmt : Node {
     using Node::Node;
@@ -211,10 +223,12 @@ struct PrintStmt final : Stmt {
 };
 
 struct IntegerLiteral final : Expr {
-    IntegerLiteral(SourceLocation location, std::int64_t value) : Expr(location), value(value) {}
+    IntegerLiteral(SourceLocation location, std::int64_t value, bool hasValidValue = true)
+        : Expr(location), value(value), hasValidValue(hasValidValue) {}
     void accept(Visitor& visitor) override;
 
     std::int64_t value;
+    bool hasValidValue;
 };
 
 struct BooleanLiteral final : Expr {
@@ -239,6 +253,11 @@ struct StringLiteral final : Expr {
     std::string value;
 };
 
+struct InvalidExpr final : Expr {
+    using Expr::Expr;
+    void accept(Visitor& visitor) override;
+};
+
 struct Identifier final : Expr {
     Identifier(SourceLocation location, std::string name) : Expr(location), name(std::move(name)) {}
     void accept(Visitor& visitor) override;
@@ -256,20 +275,26 @@ struct UnaryExpr final : Expr {
 };
 
 struct PostfixExpr final : Expr {
-    PostfixExpr(TokenKind op, ExprPtr operand)
-        : Expr(operand->location), op(op), operand(std::move(operand)) {}
+    PostfixExpr(TokenKind op, ExprPtr operand,
+                std::optional<SourceLocation> operatorLocation = std::nullopt)
+        : Expr(operand->location), op(op), operatorLocation(operatorLocation.value_or(location)),
+          operand(std::move(operand)) {}
     void accept(Visitor& visitor) override;
 
     TokenKind op;
+    SourceLocation operatorLocation;
     ExprPtr operand;
 };
 
 struct BinaryExpr final : Expr {
-    BinaryExpr(TokenKind op, ExprPtr left, ExprPtr right)
-        : Expr(left->location), op(op), left(std::move(left)), right(std::move(right)) {}
+    BinaryExpr(TokenKind op, ExprPtr left, ExprPtr right,
+               std::optional<SourceLocation> operatorLocation = std::nullopt)
+        : Expr(left->location), op(op), operatorLocation(operatorLocation.value_or(location)),
+          left(std::move(left)), right(std::move(right)) {}
     void accept(Visitor& visitor) override;
 
     TokenKind op;
+    SourceLocation operatorLocation;
     ExprPtr left;
     ExprPtr right;
 };
@@ -331,6 +356,7 @@ public:
     void visit(BooleanLiteral&) override {}
     void visit(CharLiteral&) override {}
     void visit(StringLiteral&) override {}
+    void visit(InvalidExpr&) override {}
     void visit(Identifier&) override {}
     void visit(UnaryExpr& node) override;
     void visit(PostfixExpr& node) override;
