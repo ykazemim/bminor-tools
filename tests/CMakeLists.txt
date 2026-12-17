@@ -7,6 +7,7 @@ FetchContent_MakeAvailable(googletest)
 add_executable(bminor_tests
     examples_test.cpp
     highlighter_test.cpp
+    intellisense_test.cpp
     lexer_test.cpp
     parser_test.cpp
     symbols_test.cpp

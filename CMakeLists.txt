@@ -12,6 +12,7 @@ add_library(bminor_core
     src/ast_printer.cpp
     src/diagnostic.cpp
     src/highlighter.cpp
+    src/intellisense.cpp
     src/lexer.cpp
     src/parser.cpp
     src/render.cpp
