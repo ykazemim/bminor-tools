@@ -1,0 +1,8 @@
+writeChar: function void ( value: char );
+
+test: function integer ( enabled: boolean ) = {
+    count: integer = "two";
+    writeChar(65);
+    if (count) print enabled;
+    return false;
+}

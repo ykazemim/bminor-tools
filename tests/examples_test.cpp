@@ -2,9 +2,11 @@
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "render.hpp"
+#include "typecheck.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -33,6 +35,8 @@ std::vector<Diagnostic> analyze(const SourceFile& source) {
     const std::vector<HighlightSpan> spans = highlight(tokens, program, diagnostics);
     EXPECT_FALSE(renderAnsi(source.text, spans).empty());
     EXPECT_FALSE(renderHtml(source.text, spans, source.name).empty());
+    SymbolTable symbols = resolveNames(program, diagnostics);
+    checkTypes(program, symbols, diagnostics, tokens);
     return diagnostics;
 }
 
@@ -57,7 +61,11 @@ TEST(ExamplesTest, InvalidProgramsAreReportedWithoutCrashing) {
     ASSERT_FALSE(paths.empty());
     for (const fs::path& path : paths) {
         const SourceFile source = load(path);
-        EXPECT_FALSE(analyze(source).empty()) << path;
+        const auto diagnostics = analyze(source);
+        EXPECT_TRUE(std::any_of(
+            diagnostics.begin(), diagnostics.end(),
+            [](const Diagnostic& diagnostic) { return diagnostic.severity == Severity::Error; }))
+            << path;
     }
 }
 
