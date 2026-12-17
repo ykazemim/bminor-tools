@@ -116,7 +116,9 @@ Visitors take nodes by non-const reference because the phase-2 analyzer writes `
 
 The parser is recursive descent with one method per grammar rule. [grammar.md](grammar.md) shows that the grammar is LL(1) apart from one two-token lookahead. All binary operator levels share `leftAssociative`, which takes the next-higher level as a member-function pointer. That keeps one small function per precedence level without repeating the same loop five times.
 
-Comments and `INVALID` tokens are removed before parsing. Comments carry no syntax. Invalid tokens were already reported by the lexer, and parsing around them avoids a second, misleading error for the same character.
+The parser skips comments and stray `INVALID` tokens. When stray characters occupy the place of an operand before a delimiter or an operator that follows an operand, the parser keeps an invalid expression and continues parsing. Malformed character and string literals also become invalid expressions. This preserves declarations and lets semantic analysis report independent errors. The original lexical diagnostic covers the invalid operand.
+
+A single `&` or `|` between operands keeps the precedence of `&&` or `||` for recovery. A stray invalid character between two operands on the same line is also recovered as an invalid operator. The type checker visits the operands and propagates the invalid expression without applying an operator type rule.
 
 ## Error handling
 
@@ -139,15 +141,18 @@ When the parser meets a token that cannot continue the current rule, it reports 
    If no token was consumed at all, one is skipped, so the loop always makes progress.
 2. **The declaration loop in `parseProgram()`.** `synchronizeDeclaration()` skips to the next `IDENT ':'` at brace depth zero. Counting braces means that when a function header is broken, its whole body is skipped, instead of its local declarations being mistaken for global ones.
 
-Exceptions keep the parsing functions free of error-propagation code. Each function can assume that a call either succeeded or left the method entirely. A `ParseError` is only thrown for syntax errors, a few times per file at most, so the cost does not matter.
+Exceptions unwind syntax errors that need a synchronization point. When the parser can identify a boundary directly, it keeps the completed part of the tree.
 
-Three errors are reported without throwing, because the parser knows exactly how to continue:
+The parser handles several errors without throwing:
 
 - `invalid assignment target`, for example `1 = x`. The expression is complete, so the parser keeps it.
 - A block that reaches end of file without `}`. The function is kept with the statements parsed so far.
 - An integer literal that does not fit in 64 bits. The value becomes 0.
+- A missing `)` at the end of the parameter list. The parser keeps the parameters when the next token marks the body or ends a prototype.
+- A missing `=` immediately before a function body. The parser keeps the body for semantic analysis and IntelliSense.
+- A missing semicolon after a complete declaration or statement at a recognizable boundary. The parser keeps the preceding declaration or statement for semantic analysis and IntelliSense.
 
-Every error produces exactly one diagnostic. For the example from the project brief:
+For the example from the project brief:
 
 ```
 1  x: integer = ;      error at 1:14: expected expression, got ';'   (keeps the declaration)
@@ -196,7 +201,7 @@ The resolver distinguishes reads from direct assignments and uses definite initi
 
 Arithmetic and ordering require integer operands. Logical operators and control conditions require booleans. Equality requires matching scalar types. Function calls check arity and argument types, and return statements check the enclosing function's return type. Array subscripts must be integers, and an unsized array parameter accepts a sized array with the same element type.
 
-Each failed expression carries an error type. Enclosing expressions propagate it when a check depends on the failed operand, so independent errors can still be reported. Return checking applies to explicit statements. Array indexing checks the index type. Global initializer checking follows the same type rules as local initializer checking.
+Each failed expression carries an error type. Enclosing expressions propagate it when a check depends on the failed operand, so independent errors can still be reported. Return checking applies to explicit statements. Array indexing checks the index type. A global initializer must be constant. Literals, operations on constant operands, and arrays of constant elements are accepted.
 
 The operator rules follow [§7.3](https://dthain.github.io/books/compiler/chapter7.pdf), with declarations and arrays described in [Appendix B](https://dthain.github.io/books/compiler/chapterB.pdf).
 
@@ -217,7 +222,7 @@ bminor complete --line N --column N [-o out] <file>
 bminor hover --line N --column N [-o out] <file>
 ```
 
-Diagnostics are sorted by source position. The default output is `file:line:column: severity: message` on standard error. `check --json` emits a JSON array to standard output or the `-o` file, with severity, message, file, one-based line and column, and the span length in bytes. The exit code is 0 when there were no errors, 1 when the source had errors, and 2 for usage or I/O errors.
+Diagnostics are sorted by source position. The default output is `file:line:column: severity: message` on standard error. `check --json` emits a JSON array to standard output or the `-o` file, with severity, message, file, one-based line and column, and the span length in bytes. Type errors on an entire expression use its full span. Errors specific to an operator point at that operator. The exit code is 0 when there were no errors, 1 when the source had errors, and 2 for usage or I/O errors.
 
 Cursor commands emit JSON and return 0 for valid positions, even if the file has diagnostics. An invalid position returns 2. Read completion and hover coordinates as character columns and internal offsets as byte offsets.
 

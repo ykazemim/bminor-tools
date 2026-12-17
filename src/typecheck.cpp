@@ -44,6 +44,23 @@ std::string_view storageProblem(const Type& type, bool allowUnsized) {
 
 bool hasValidReturnType(const Type& type) { return isScalar(type.kind) || type.kind == Kind::Void; }
 
+bool isConstantExpression(const Expr& expression) {
+    if (const auto* unary = dynamic_cast<const UnaryExpr*>(&expression)) {
+        return isConstantExpression(*unary->operand);
+    }
+    if (const auto* binary = dynamic_cast<const BinaryExpr*>(&expression)) {
+        return isConstantExpression(*binary->left) && isConstantExpression(*binary->right);
+    }
+    if (const auto* array = dynamic_cast<const ArrayLiteral*>(&expression)) {
+        return std::all_of(array->elements.begin(), array->elements.end(),
+                           [](const ExprPtr& item) { return isConstantExpression(*item); });
+    }
+    return dynamic_cast<const IntegerLiteral*>(&expression) ||
+           dynamic_cast<const BooleanLiteral*>(&expression) ||
+           dynamic_cast<const CharLiteral*>(&expression) ||
+           dynamic_cast<const StringLiteral*>(&expression);
+}
+
 std::string mismatch(std::string subject, const Type& actual, const Type& expected) {
     return subject + " has type " + toString(actual) + ", expected " + toString(expected);
 }
@@ -87,8 +104,14 @@ private:
         if (infer) {
             node.type = inferType(node);
             setEffectiveType(node.location, node.type);
-        } else if (node.initializer) {
-            requireType(*node.initializer, node.type, "initializer for '" + node.name + "'");
+        } else if (node.initializer && !requireType(*node.initializer, node.type,
+                                                    "initializer for '" + node.name + "'")) {
+            return;
+        }
+        if (!returnType_ && node.initializer && node.type != errorType &&
+            !isConstantExpression(*node.initializer)) {
+            report(*node.initializer,
+                   "initializer for global '" + node.name + "' must be constant");
         }
     }
 
@@ -139,7 +162,7 @@ private:
         }
         if (node.value && node.value->type != errorType) {
             if (returnType_->kind == Kind::Void) {
-                report(node.value->location, "a void function cannot return a value");
+                report(*node.value, "a void function cannot return a value");
             } else {
                 requireType(*node.value, returnType_, "return value");
             }
@@ -153,7 +176,7 @@ private:
         for (const auto& argument : node.arguments) {
             const auto& type = argument->type;
             if (type->kind == Kind::Void || type->kind == Kind::Function) {
-                report(argument->location, "cannot print a " + toString(*type) + " expression");
+                report(*argument, "cannot print a " + toString(*type) + " expression");
             }
         }
     }
@@ -164,6 +187,7 @@ private:
     void visit(BooleanLiteral& node) override { node.type = booleanType; }
     void visit(CharLiteral& node) override { node.type = charType; }
     void visit(StringLiteral& node) override { node.type = stringType; }
+    void visit(InvalidExpr& node) override { node.type = errorType; }
 
     void visit(Identifier& node) override {
         node.type = errorType;
@@ -207,7 +231,7 @@ private:
         node.type = errorType;
         const TypePtr& left = node.left->type;
         const TypePtr& right = node.right->type;
-        if (left == errorType || right == errorType) {
+        if (node.op == TokenKind::Invalid || left == errorType || right == errorType) {
             return;
         }
 
@@ -256,7 +280,7 @@ private:
             return;
         }
         if (target->kind == Kind::Function) {
-            report(node.target->location, "cannot assign to a function");
+            report(*node.target, "cannot assign to a function");
         } else if (requireType(*node.value, target, "assigned value")) {
             node.type = target;
         }
@@ -270,8 +294,7 @@ private:
             return;
         }
         if (calleeType->kind != Kind::Function) {
-            report(node.callee->location,
-                   "cannot call an expression of type " + toString(*calleeType));
+            report(*node.callee, "cannot call an expression of type " + toString(*calleeType));
             return;
         }
         const Symbol* symbol = symbols_.symbolAt(node.callee->location.offset);
@@ -292,7 +315,7 @@ private:
                 valid = false;
             } else if (!acceptsArgument(expected, *argument.type)) {
                 valid = false;
-                report(argument.location,
+                report(argument,
                        mismatch("argument " + std::to_string(i + 1) + " to '" + symbol->name + "'",
                                 *argument.type, expected));
             }
@@ -310,7 +333,7 @@ private:
             return;
         }
         if (array->kind != Kind::Array) {
-            report(node.array->location, "cannot index an expression of type " + toString(*array));
+            report(*node.array, "cannot index an expression of type " + toString(*array));
         } else if (requireType(*node.index, integerType, "array index")) {
             node.type = array->element;
         }
@@ -323,8 +346,8 @@ private:
         node.type = errorType;
         bool valid = true;
         if (expected && expected->size && *expected->size != size) {
-            report(node.location, "array initializer has " + std::to_string(size) +
-                                      " element(s), expected " + std::to_string(*expected->size));
+            report(node, "array initializer has " + std::to_string(size) +
+                             " element(s), expected " + std::to_string(*expected->size));
             valid = false;
         }
 
@@ -343,7 +366,7 @@ private:
                     valid = false;
                 }
             } else if (!storageProblem(*element->type, false).empty()) {
-                report(element->location,
+                report(*element,
                        "array initializer element has invalid type " + toString(*element->type));
                 valid = false;
             } else {
@@ -394,7 +417,7 @@ private:
     void checkDiscarded(Expr* expression) {
         traverse(expression);
         if (expression && expression->type->kind == Kind::Function) {
-            report(expression->location, "a function name requires a call");
+            report(*expression, "a function name requires a call");
         }
     }
 
@@ -405,7 +428,7 @@ private:
         if (sameType(expression.type, expected)) {
             return true;
         }
-        report(expression.location, mismatch(std::move(subject), *expression.type, *expected));
+        report(expression, mismatch(std::move(subject), *expression.type, *expected));
         return false;
     }
 
@@ -416,8 +439,13 @@ private:
         }
     }
 
-    void report(SourceLocation location, std::string message) {
-        report(location, 1, std::move(message));
+    void report(const Expr& expression, std::string message) {
+        if (expression.endOffset > expression.rangeStart.offset) {
+            diagnostics_.push_back({expression.rangeStart, std::move(message), Severity::Error,
+                                    expression.endOffset - expression.rangeStart.offset});
+        } else {
+            report(expression.location, 1, std::move(message));
+        }
     }
 
     void report(SourceLocation location, std::size_t fallbackLength, std::string message) {

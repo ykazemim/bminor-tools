@@ -62,6 +62,7 @@ void IntegerLiteral::accept(Visitor& visitor) { visitor.visit(*this); }
 void BooleanLiteral::accept(Visitor& visitor) { visitor.visit(*this); }
 void CharLiteral::accept(Visitor& visitor) { visitor.visit(*this); }
 void StringLiteral::accept(Visitor& visitor) { visitor.visit(*this); }
+void InvalidExpr::accept(Visitor& visitor) { visitor.visit(*this); }
 void Identifier::accept(Visitor& visitor) { visitor.visit(*this); }
 void UnaryExpr::accept(Visitor& visitor) { visitor.visit(*this); }
 void PostfixExpr::accept(Visitor& visitor) { visitor.visit(*this); }

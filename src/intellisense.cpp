@@ -158,6 +158,9 @@ std::vector<Frame> scanFrames(const Tokens& tokens, const SymbolTable& symbols) 
             frames.push_back({FrameKind::Index, TokenKind::RightBracket});
             break;
         case TokenKind::LeftBrace:
+            if (!frames.empty() && frames.back().kind == FrameKind::Parameters) {
+                frames.pop_back();
+            }
             frames.push_back({FrameKind::Block, TokenKind::RightBrace});
             break;
         case TokenKind::RightParen: {
@@ -253,9 +256,9 @@ bool insideIgnoredToken(const Token& token, std::size_t offset) {
     case TokenKind::StringLiteral:
         return offset < tokenEnd(token);
     case TokenKind::Invalid:
-        return !token.lexeme.empty() &&
-               (token.lexeme.front() == '"' || token.lexeme.front() == '\'' ||
-                hasPrefix(token.lexeme, "/*"));
+        return token.literalError == Token::LiteralError::Unterminated ||
+               (token.literalError == Token::LiteralError::Malformed && offset < tokenEnd(token)) ||
+               hasPrefix(token.lexeme, "/*");
     default:
         return false;
     }

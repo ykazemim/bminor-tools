@@ -129,6 +129,8 @@ public:
         line(node.location, "StringLiteral", {"value=" + quoted(node.value, '"')});
     }
 
+    void visit(InvalidExpr& node) override { line(node.location, "InvalidExpr"); }
+
     void visit(Identifier& node) override {
         line(node.location, "Identifier", {"name=" + quoted(node.name)});
     }
@@ -144,7 +146,8 @@ public:
     }
 
     void visit(BinaryExpr& node) override {
-        line(node.location, "BinaryExpr", {"op=" + quoted(spelling(node.op))});
+        const auto op = node.op == TokenKind::Invalid ? "<invalid>" : spelling(node.op);
+        line(node.location, "BinaryExpr", {"op=" + quoted(op)});
         child("left", node.left.get());
         child("right", node.right.get());
     }

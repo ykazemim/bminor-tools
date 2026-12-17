@@ -149,7 +149,7 @@ private:
     Token string() {
         skipQuotedBody('"');
         if (!match('"')) {
-            return invalid("unterminated string literal");
+            return invalid("unterminated string literal", Token::LiteralError::Unterminated);
         }
         return makeToken(TokenKind::StringLiteral);
     }
@@ -157,10 +157,11 @@ private:
     Token character() {
         const std::size_t length = skipQuotedBody('\'');
         if (!match('\'')) {
-            return invalid("unterminated character literal");
+            return invalid("unterminated character literal", Token::LiteralError::Unterminated);
         }
         if (length != 1) {
-            return invalid("character literal must contain exactly one character");
+            return invalid("character literal must contain exactly one character",
+                           Token::LiteralError::Malformed);
         }
         return makeToken(TokenKind::CharLiteral);
     }
@@ -233,9 +234,10 @@ private:
 
     Token makeToken(TokenKind kind) const { return Token{kind, std::string(lexeme()), start_}; }
 
-    Token invalid(std::string message) {
+    Token invalid(std::string message,
+                  Token::LiteralError literalError = Token::LiteralError::None) {
         diagnostics_.push_back({start_, std::move(message), Severity::Error, lexeme().size()});
-        return makeToken(TokenKind::Invalid);
+        return {TokenKind::Invalid, std::string(lexeme()), start_, literalError};
     }
 
     const std::string& text_;

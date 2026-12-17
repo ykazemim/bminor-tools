@@ -123,6 +123,159 @@ hasValue: function void () = { return 1; }
     }
 }
 
+TEST(TypeCheck, RequiresConstantGlobalInitializers) {
+    const Analysis analysis(R"(make: function integer () = { return 7; }
+base: integer = (2 + 3) * -4;
+valid: array [2] integer = {1 + 2, 3};
+called: integer = make();
+copied: auto = base;
+nested: array [1] array [2] integer = {{1, make()}};
+main: function integer () = {
+    local: integer = make() + base;
+    return local + valid[0] + called + copied + nested[0][0];
+}
+)");
+    EXPECT_EQ(analysis.errorLines(), (std::vector<int>{4, 5, 6}));
+    for (const Diagnostic& diagnostic : analysis.diagnostics) {
+        if (diagnostic.severity == Severity::Error) {
+            EXPECT_NE(diagnostic.message.find("must be constant"), std::string::npos);
+        }
+    }
+}
+
+TEST(TypeCheck, ReportsTheFullSpanOfAnInvalidExpression) {
+    const Analysis analysis(R"(consume: function void (flag: boolean);
+main: function integer () = {
+    consume((12 +
+             345));
+    return 12 < 345;
+}
+)");
+    ASSERT_EQ(analysis.diagnostics.size(), 2u);
+    const auto& argument = analysis.diagnostics[0];
+    const auto& returnValue = analysis.diagnostics[1];
+    EXPECT_EQ(argument.location.line, 3);
+    EXPECT_EQ(argument.location.column, 13);
+    EXPECT_EQ(analysis.source.text.substr(argument.location.offset, argument.length),
+              "(12 +\n             345)");
+    EXPECT_EQ(returnValue.location.line, 5);
+    EXPECT_EQ(returnValue.location.column, 12);
+    EXPECT_EQ(analysis.source.text.substr(returnValue.location.offset, returnValue.length),
+              "12 < 345");
+}
+
+TEST(TypeCheck, DoesNotRepeatQuotedLiteralErrors) {
+    const Analysis analysis(R"(letter: char = 'ab';
+message: string = "unfinished
+main: function integer () = {
+    print letter, message;
+    return false;
+}
+)");
+    EXPECT_EQ(analysis.errorLines(), (std::vector<int>{1, 2, 5}));
+    ASSERT_EQ(analysis.diagnostics.size(), 3u);
+    EXPECT_EQ(analysis.diagnostics[0].length, 4u);
+    EXPECT_NE(analysis.diagnostics[0].message.find("character literal"), std::string::npos);
+    EXPECT_NE(analysis.diagnostics[1].message.find("unterminated string"), std::string::npos);
+    EXPECT_NE(analysis.diagnostics[2].message.find("return value"), std::string::npos);
+}
+
+TEST(TypeCheck, DoesNotRepeatLexicalErrorsForMissingOperands) {
+    const Analysis analysis(R"(x: integer = @;
+identity: function integer (value: integer) = { return value; }
+main: function integer () = {
+    print x + @;
+    print identity(@);
+    return @;
+}
+)");
+    EXPECT_EQ(analysis.errorLines(), (std::vector<int>{1, 4, 5, 6}));
+    ASSERT_EQ(analysis.diagnostics.size(), 4u);
+    for (const Diagnostic& diagnostic : analysis.diagnostics) {
+        EXPECT_EQ(diagnostic.message, "unexpected character '@'");
+        EXPECT_EQ(diagnostic.length, 1u);
+    }
+    ASSERT_FALSE(analysis.program.declarations.empty());
+    const auto* global = dynamic_cast<const VarDecl*>(analysis.program.declarations.front().get());
+    ASSERT_NE(global, nullptr);
+    EXPECT_TRUE(global->hasInvalidInitializer);
+}
+
+TEST(TypeCheck, PreservesDeclarationsWithInvalidOperandsBeforeOperators) {
+    for (const char* initializer : {"@ + 1", "@ - 1", "@ * 1", "1 + @ * 2", "(@ ^ 1)", "@ == 1",
+                                    "@ && true", "@[0]", "@(1)", "@++", "@ = 1"}) {
+        SCOPED_TRACE(initializer);
+        const Analysis analysis("x: integer = " + std::string(initializer) +
+                                ";\nmain: function integer () = { return x; }");
+        ASSERT_EQ(analysis.diagnostics.size(), 1u);
+        EXPECT_EQ(analysis.diagnostics.front().message, "unexpected character '@'");
+        ASSERT_FALSE(analysis.program.declarations.empty());
+        const auto* declaration =
+            dynamic_cast<const VarDecl*>(analysis.program.declarations.front().get());
+        ASSERT_NE(declaration, nullptr);
+        EXPECT_TRUE(declaration->hasInvalidInitializer);
+        const Symbol* x = analysis.symbols.symbolAt(0);
+        ASSERT_NE(x, nullptr);
+        EXPECT_EQ(analysis.symbols.symbolAt(analysis.source.text.rfind('x')), x);
+    }
+}
+
+TEST(TypeCheck, ResolvesOtherOperandsAfterAnInvalidOperand) {
+    const Analysis analysis(R"(x: integer = @ + missing;
+main: function integer () = { return x; }
+)");
+    ASSERT_EQ(analysis.diagnostics.size(), 2u);
+    EXPECT_EQ(analysis.diagnostics[0].message, "unexpected character '@'");
+    EXPECT_EQ(analysis.diagnostics[1].message, "undefined symbol 'missing'");
+}
+
+TEST(TypeCheck, PreservesDeclarationsWithInvalidInfixOperators) {
+    struct Case {
+        const char* initializer;
+        const char* invalidCharacter;
+    };
+    for (const auto& sample :
+         {Case{"true & false", "&"}, Case{"true | false", "|"}, Case{"true & !false", "&"},
+          Case{"true | -1", "|"}, Case{"true | false && true", "|"}, Case{"true &", "&"},
+          Case{"true |", "|"}, Case{"true @ false", "@"}}) {
+        SCOPED_TRACE(sample.initializer);
+        const Analysis analysis("flag: boolean = " + std::string(sample.initializer) +
+                                ";\nmain: function boolean () = { return flag; }");
+        ASSERT_EQ(analysis.diagnostics.size(), 1u);
+        EXPECT_EQ(analysis.diagnostics.front().message,
+                  "unexpected character '" + std::string(sample.invalidCharacter) + "'");
+        EXPECT_EQ(analysis.diagnostics.front().length, 1u);
+        ASSERT_FALSE(analysis.program.declarations.empty());
+        const auto* declaration =
+            dynamic_cast<const VarDecl*>(analysis.program.declarations.front().get());
+        ASSERT_NE(declaration, nullptr);
+        EXPECT_TRUE(declaration->hasInvalidInitializer);
+        const Symbol* flag = analysis.symbols.symbolAt(0);
+        ASSERT_NE(flag, nullptr);
+        EXPECT_EQ(analysis.symbols.symbolAt(analysis.source.text.rfind("flag")), flag);
+    }
+}
+
+TEST(TypeCheck, ChecksBothOperandsOfAnInvalidOperatorForIndependentErrors) {
+    const Analysis analysis(R"(flag: boolean = left & right;
+main: function boolean () = { return flag; }
+)");
+    ASSERT_EQ(analysis.diagnostics.size(), 3u);
+    EXPECT_EQ(analysis.diagnostics[0].message, "undefined symbol 'left'");
+    EXPECT_EQ(analysis.diagnostics[1].message, "unexpected character '&'");
+    EXPECT_EQ(analysis.diagnostics[2].message, "undefined symbol 'right'");
+}
+
+TEST(TypeCheck, ContinuesPastStrayLogicalOperatorInPrefixPosition) {
+    const Analysis analysis(R"(first: boolean = & true;
+second: boolean = | !false;
+main: function boolean () = { return first && second; }
+)");
+    ASSERT_EQ(analysis.diagnostics.size(), 2u);
+    EXPECT_EQ(analysis.diagnostics[0].message, "unexpected character '&'");
+    EXPECT_EQ(analysis.diagnostics[1].message, "unexpected character '|'");
+}
+
 TEST(TypeCheck, ContinuesAfterEarlierErrorsWithoutDependentTypeErrors) {
     const Analysis analysis(R"(main: function integer () = {
     broken: integer = ; @

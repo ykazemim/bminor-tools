@@ -84,6 +84,43 @@ main: function integer (arg: integer) = {
     EXPECT_EQ(names, (std::vector<std::string>{"arg", "global", "helper", "local", "main"}));
 }
 
+TEST(IntelliSense, RetainsLocalDeclarationsWhenDelimitersAreMissing) {
+    const Analysis analysis(R"(main: function integer (value: integer = {
+    result: integer = value
+    res|
+}
+)");
+    const auto items = analysis.suggestions();
+    ASSERT_EQ(items.size(), 1u);
+    EXPECT_EQ(items.front().name, "result");
+    EXPECT_EQ(items.front().type, "integer");
+
+    const Analysis afterBody(R"(main: function integer (value: integer = { return value; }
+helper: fun|
+)");
+    const auto topLevelItems = afterBody.suggestions();
+    ASSERT_EQ(topLevelItems.size(), 1u);
+    EXPECT_EQ(topLevelItems.front().name, "function");
+}
+
+TEST(IntelliSense, CompletesLocalsAfterMissingFunctionBodyEquals) {
+    const Analysis analysis(R"(main: function integer (value: integer) {
+    result: integer = value;
+    res|
+}
+)");
+    const auto items = analysis.suggestions();
+    ASSERT_EQ(items.size(), 1u);
+    EXPECT_EQ(items.front().name, "result");
+    EXPECT_EQ(items.front().type, "integer");
+    EXPECT_EQ(std::count_if(analysis.diagnostics.begin(), analysis.diagnostics.end(),
+                            [](const Diagnostic& diagnostic) {
+                                return diagnostic.message.find("'=' before function body") !=
+                                       std::string::npos;
+                            }),
+              1);
+}
+
 TEST(IntelliSense, RanksTheExpectedArgumentTypeAfterANestedCall) {
     const Analysis analysis(R"(choose: function integer (index: integer, flag: boolean);
 fallback: function integer (a: integer, b: integer);
@@ -169,6 +206,16 @@ convert: function integer (flag: boolean) = { if (flag) return 1; return 0; }
 later: integer = 1;
 )");
     EXPECT_EQ(unresolved.hoveredSymbol(), nullptr);
+}
+
+TEST(IntelliSense, HoversAnIdentifierBeforeAMissingSemicolon) {
+    const Analysis analysis(R"(value: integer = 1;
+main: function integer () = { return val|ue }
+)");
+    const Symbol* bound = analysis.hoveredSymbol();
+    ASSERT_NE(bound, nullptr);
+    EXPECT_EQ(bound->name, "value");
+    EXPECT_EQ(bound->declarations.front().line, 1);
 }
 
 TEST(IntelliSense, ConvertsOneBasedCursorCoordinatesAcrossCrLf) {

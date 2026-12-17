@@ -42,6 +42,7 @@ struct IntegerLiteral;
 struct BooleanLiteral;
 struct CharLiteral;
 struct StringLiteral;
+struct InvalidExpr;
 struct Identifier;
 struct UnaryExpr;
 struct PostfixExpr;
@@ -71,6 +72,7 @@ public:
     virtual void visit(BooleanLiteral& node) = 0;
     virtual void visit(CharLiteral& node) = 0;
     virtual void visit(StringLiteral& node) = 0;
+    virtual void visit(InvalidExpr& node) = 0;
     virtual void visit(Identifier& node) = 0;
     virtual void visit(UnaryExpr& node) = 0;
     virtual void visit(PostfixExpr& node) = 0;
@@ -92,7 +94,11 @@ struct Node {
 };
 
 struct Expr : Node {
-    using Node::Node;
+    explicit Expr(SourceLocation location)
+        : Node(location), rangeStart(location), endOffset(location.offset) {}
+
+    SourceLocation rangeStart;
+    std::size_t endOffset;
 };
 
 bool isAssignable(const Expr& expr);
@@ -247,6 +253,11 @@ struct StringLiteral final : Expr {
     std::string value;
 };
 
+struct InvalidExpr final : Expr {
+    using Expr::Expr;
+    void accept(Visitor& visitor) override;
+};
+
 struct Identifier final : Expr {
     Identifier(SourceLocation location, std::string name) : Expr(location), name(std::move(name)) {}
     void accept(Visitor& visitor) override;
@@ -345,6 +356,7 @@ public:
     void visit(BooleanLiteral&) override {}
     void visit(CharLiteral&) override {}
     void visit(StringLiteral&) override {}
+    void visit(InvalidExpr&) override {}
     void visit(Identifier&) override {}
     void visit(UnaryExpr& node) override;
     void visit(PostfixExpr& node) override;
